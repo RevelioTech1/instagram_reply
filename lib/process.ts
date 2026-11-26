@@ -238,9 +238,12 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
     errors.push("в настройках выключены и комментарий, и директ");
   }
 
+  // Any Graph delivery failure must land in «Ошибка», even if another channel
+  // (e.g. Direct) already went through — otherwise the inbox shows «Ответили».
+  const ok = sent && errors.length === 0;
   return markDelivery(id, {
-    status: sent ? "replied" : "failed",
-    delivery: sent ? "instagram" : "none",
+    status: ok ? "replied" : "failed",
+    delivery: ok ? "instagram" : "none",
     replyError: errors.length
       ? errors.join("; ")
       : dmClosed
@@ -248,7 +251,7 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
         : null,
     igReplyId: publicId,
     replyPublic: dmClosed ? publicText : undefined,
-    reason: dmClosed ? "Директ закрыт: опубликовали запасной комментарий без цены." : undefined,
+    reason: dmClosed && ok ? "Директ закрыт: опубликовали запасной комментарий без цены." : undefined,
   });
 }
 
@@ -260,6 +263,9 @@ function readable(error: unknown): string {
   const message = error instanceof Error ? error.message : "неизвестная ошибка";
   if (/access token|OAuth/i.test(message)) return "токен отклонён";
   if (/permission/i.test(message)) return "у токена нет права отвечать на комментарии";
+  if (/request limit reached|rate limit|#4\b/i.test(message)) {
+    return "лимит запросов Instagram — повторите позже";
+  }
   if (isDmUnavailableError(error)) return "директ закрыт или человек не принимает сообщения";
   return message;
 }

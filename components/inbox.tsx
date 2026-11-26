@@ -276,7 +276,11 @@ function CommentDetail({
       setReplyPublic(data.comment.replyPublic);
       setReplyPrivate(data.comment.replyPrivate);
       onChange(data.comment);
-      setNotice(data.comment.delivery === "instagram" ? "Ответ ушёл в Instagram." : "Ответ сохранён.");
+      if (data.comment.status === "failed") {
+        setNotice("");
+      } else {
+        setNotice(data.comment.delivery === "instagram" ? "Ответ ушёл в Instagram." : "Ответ сохранён.");
+      }
     } finally {
       setBusy("");
     }
@@ -371,7 +375,7 @@ function CommentDetail({
             Ответ сохранён локально. В Instagram он не ушёл: это учебный комментарий, живого id у него нет.
           </p>
         ) : null}
-        {comment.delivery === "instagram" && !notice ? (
+        {comment.status === "replied" && comment.delivery === "instagram" && !notice ? (
           <p className="mt-3 text-sm text-[#1c3b2c]">Ответ ушёл в Instagram.</p>
         ) : null}
         {comment.replyError ? <p className="mt-3 text-sm text-[#9b2c2c]">{comment.replyError}</p> : null}

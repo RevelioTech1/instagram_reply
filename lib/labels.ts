@@ -2,7 +2,7 @@ export const STATUS_LABEL: Record<string, string> = {
   draft: "Ждёт отправки",
   needs_review: "На проверке",
   replied: "Ответили",
-  failed: "Не отправилось",
+  failed: "Ошибка",
   skipped: "Без ответа",
 };
 

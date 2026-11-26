@@ -38,6 +38,31 @@ export function renderTemplate(template: string, vars: Partial<TemplateVars>): s
     .trim();
 }
 
+const DIRECT_UTM = { utm_source: "instagram", utm_medium: "social" } as const;
+
+/** Append Instagram campaign tags used on Direct links (idempotent). */
+export function withInstagramUtm(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.searchParams.has("utm_source")) {
+      parsed.searchParams.set("utm_source", DIRECT_UTM.utm_source);
+    }
+    if (!parsed.searchParams.has("utm_medium")) {
+      parsed.searchParams.set("utm_medium", DIRECT_UTM.utm_medium);
+    }
+    return parsed.toString();
+  } catch {
+    const hashIndex = trimmed.indexOf("#");
+    const beforeHash = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+    const hash = hashIndex >= 0 ? trimmed.slice(hashIndex) : "";
+    if (/[?&]utm_source=/.test(beforeHash)) return trimmed;
+    const sep = beforeHash.includes("?") ? "&" : "?";
+    return `${beforeHash}${sep}utm_source=${DIRECT_UTM.utm_source}&utm_medium=${DIRECT_UTM.utm_medium}${hash}`;
+  }
+}
+
 export function productTemplateVars(
   product: Pick<PreparedProduct, "code" | "url" | "price"> | null | undefined,
   shop: {
@@ -47,14 +72,17 @@ export function productTemplateVars(
     phone: string;
     includePrice?: boolean;
   },
+  options: { forDirect?: boolean } = {},
 ): TemplateVars {
   const includePrice = shop.includePrice !== false;
   const price = includePrice ? formatPrice(product?.price ?? null) : null;
+  const skuLink = product?.url ?? "";
+  const siteLink = shop.siteLink;
   return {
     sku: product?.code ?? "",
     sku_price: price ?? "",
-    sku_link: product?.url ?? "",
-    site_link: shop.siteLink,
+    sku_link: options.forDirect ? withInstagramUtm(skuLink) : skuLink,
+    site_link: options.forDirect ? withInstagramUtm(siteLink) : siteLink,
     address: shop.address,
     timetable: shop.timetable,
     phone_number: shop.phone,

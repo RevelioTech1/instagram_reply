@@ -45,6 +45,7 @@ function db(): SqliteHandle {
     importSnapshot(database);
     clearDemoContent(database);
     clearInboxOnce(database);
+    repairFalseReplied(database);
     globalDb.__iordaniDb = database;
   }
   return globalDb.__iordaniDb;
@@ -166,6 +167,24 @@ function clearInboxOnce(database: SqliteHandle): void {
   if (setting(database, "inbox_reset_version") === INBOX_RESET_VERSION) return;
   clearInboxTables(database);
   putSetting(database, "inbox_reset_version", INBOX_RESET_VERSION);
+}
+
+/**
+ * Older builds marked «Ответили» when Direct succeeded even if the public
+ * comment Graph call failed. Move those rows into «Ошибка» so they show up
+ * under the Ошибки filter (keep dm-closed informational notes as replied).
+ */
+function repairFalseReplied(database: SqliteHandle): void {
+  database
+    .prepare(
+      `update comments
+       set status = 'failed', delivery = 'none'
+       where status = 'replied'
+         and reply_error is not null
+         and trim(reply_error) != ''
+         and reply_error not like 'Директ недоступен%'`,
+    )
+    .run();
 }
 
 function clearInboxTables(database: SqliteHandle): { comments: number; posts: number } {

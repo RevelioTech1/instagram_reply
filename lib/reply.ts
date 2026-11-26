@@ -5,6 +5,7 @@ import {
   DEFAULT_PUBLIC_TEMPLATE,
   productTemplateVars,
   renderTemplate,
+  withInstagramUtm,
 } from "./templates.ts";
 import type { IntentFlags, Policy, PreparedProduct } from "./types.ts";
 import { CATALOG_HOME, CATEGORY_URLS } from "./types.ts";
@@ -39,17 +40,18 @@ export function buildReplies(options: {
 
   if (options.products.length === 1) {
     const product = options.products[0];
-    const vars = productTemplateVars(product, shop);
+    const publicVars = productTemplateVars(product, shop);
+    const directVars = productTemplateVars(product, shop, { forDirect: true });
     const privateBody = [
-      renderTemplate(privateTemplate, vars),
+      renderTemplate(privateTemplate, directVars),
       ...extraPrivateFacts(product, options.flags),
     ]
       .filter(Boolean)
       .join("\n");
     return {
-      publicReply: clip(renderTemplate(publicTemplate, vars)),
+      publicReply: clip(renderTemplate(publicTemplate, publicVars)),
       privateReply: clip(privateBody),
-      dmClosedReply: clip(renderTemplate(dmClosedTemplate, vars)),
+      dmClosedReply: clip(renderTemplate(dmClosedTemplate, publicVars)),
     };
   }
 
@@ -110,7 +112,7 @@ function handoffText(options: {
       ),
       privateReply: [
         `Здравствуйте! По изделию арт. ${product.code} лучше уточнить у мастерской.`,
-        `Карточка: ${product.url}`,
+        `Карточка: ${withInstagramUtm(product.url)}`,
         `Телефон: ${shop.phone}`,
         `Режим: ${shop.timetable}`,
         shop.address ? `Адрес: ${shop.address}` : "",
@@ -130,7 +132,7 @@ function handoffText(options: {
       `Телефон: ${shop.phone}`,
       `Режим: ${shop.timetable}`,
       shop.address ? `Адрес: ${shop.address}` : "",
-      `Каталог: ${shop.siteLink}`,
+      `Каталог: ${withInstagramUtm(shop.siteLink)}`,
     ]
       .filter(Boolean)
       .join("\n"),
@@ -158,7 +160,7 @@ function many(
   const privateLines = [
     "Здравствуйте! В этой публикации несколько изделий:",
     ...options.products.flatMap((product, index) => {
-      const vars = productTemplateVars(product, shop);
+      const vars = productTemplateVars(product, shop, { forDirect: true });
       const block = renderTemplate(privateTemplate, vars);
       return [`${index + 1}.`, block];
     }),
@@ -193,7 +195,7 @@ function missing(
     privateReply = [
       `Здравствуйте! «${prettyName(options.ambiguousLabel)}» — несколько разных изделий.`,
       "Напишите артикул с фото, и я открою нужную карточку.",
-      `Каталог: ${shop.siteLink}`,
+      `Каталог: ${withInstagramUtm(shop.siteLink)}`,
       `Телефон: ${shop.phone}`,
     ].join("\n");
   } else if (options.context && options.categorySlug && options.context.categorySlug !== options.categorySlug) {
@@ -202,7 +204,7 @@ function missing(
     privateReply = [
       `Здравствуйте! В этой публикации ${options.context.kind} арт. ${options.context.code}.`,
       "Отдельной карточки того, о чём вы спросили, в подписи нет.",
-      `Смотрите раздел: ${catalog}`,
+      `Смотрите раздел: ${withInstagramUtm(catalog)}`,
       `Телефон: ${shop.phone}`,
     ].join("\n");
   } else if (options.flags.other) {
@@ -210,7 +212,7 @@ function missing(
     privateReply = [
       `Здравствуйте! Чтобы ответить точно, лучше связаться с мастерской: ${shop.phone}, ${shop.timetable}.`,
       shop.address ? `Адрес: ${shop.address}` : "",
-      `Каталог: ${shop.siteLink}`,
+      `Каталог: ${withInstagramUtm(shop.siteLink)}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -218,7 +220,7 @@ function missing(
     publicReply = `Здравствуйте! Напишите артикул с фото (например, Б-КО-338) — пришлём карточку в директ. Сайт: ${shop.siteLink}.`;
     privateReply = [
       "Здравствуйте! Чтобы не перепутать изделие, напишите артикул с фото (например, Б-КО-338) или точное название.",
-      `Каталог: ${shop.siteLink}`,
+      `Каталог: ${withInstagramUtm(shop.siteLink)}`,
       `Телефон: ${shop.phone}`,
     ].join("\n");
   }

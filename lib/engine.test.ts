@@ -4,7 +4,7 @@ import { buildIndex, prepareProduct } from "./catalog.ts";
 import { classifyIntent } from "./intent.ts";
 import { planComment } from "./plan.ts";
 import { buildDmClosedReply } from "./reply.ts";
-import { isDmUnavailableError } from "./templates.ts";
+import { isDmUnavailableError, withInstagramUtm } from "./templates.ts";
 import { DEFAULT_POLICY, type RawProduct } from "./types.ts";
 
 const ring: RawProduct = {
@@ -145,6 +145,9 @@ test("price question under a caption with an article links the exact card", () =
   assert.doesNotMatch(result.replyPublic, /₽/);
   assert.match(result.replyPrivate, /2\s600 ₽/);
   assert.match(result.replyPrivate, /koltso_b_ko_338_spasi_i_sokhrani/);
+  assert.match(result.replyPrivate, /utm_source=instagram/);
+  assert.match(result.replyPrivate, /utm_medium=social/);
+  assert.doesNotMatch(result.replyPublic, /utm_source=instagram/);
   assert.doesNotMatch(result.replyPrivate, /7\s000/);
   assert.doesNotMatch(result.replyPublic, /освящ/i);
 });
@@ -288,4 +291,15 @@ test("dm-closed template mentions sku and site without a price", () => {
 test("dm unavailable errors are recognized", () => {
   assert.equal(isDmUnavailableError(new Error("[551] This person isn't receiving messages from you right now.")), true);
   assert.equal(isDmUnavailableError(new Error("permission denied")), false);
+});
+
+test("Direct links get Instagram UTM tags once", () => {
+  const tagged = withInstagramUtm("https://iordani.com/catalog/item/");
+  assert.match(tagged, /utm_source=instagram/);
+  assert.match(tagged, /utm_medium=social/);
+  assert.equal(withInstagramUtm(tagged), tagged);
+  assert.match(
+    withInstagramUtm("https://iordani.com/x/?ref=1"),
+    /ref=1.*utm_source=instagram|utm_source=instagram.*ref=1/,
+  );
 });

@@ -1,12 +1,14 @@
-import { deleteOrphanPosts, getComment, getSecrets, listOpenComments } from "./db.ts";
+import { deleteOrphanPosts, getComment, getSecrets } from "./db.ts";
 import {
   DEFAULT_INBOX_POLL_INTERVAL_MS,
   DEFAULT_INBOX_POLL_RETRY_MS,
   DEFAULT_INBOX_POLL_STARTUP_DELAY_MS,
   DEFAULT_INBOX_POLL_TICK_MS,
+  DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
   inboxPollEnabled,
   readInboxPollIntervalMs,
   readInboxTickMs,
+  shouldReconcileOpenReplies,
   shouldRunScheduledInboxPoll,
 } from "./inbox-poll-schedule.ts";
 import { collectCommentsFromMedia, RECENT_MEDIA_LIMIT } from "./instagram.ts";
@@ -19,6 +21,7 @@ export type InboxPollResult = {
   ingested: number;
   marked: number;
   reconciled: number;
+  reconcileRan: boolean;
   mediaScanned: number;
   mediaLimit: number;
   message: string;
@@ -49,6 +52,7 @@ const state: InboxPollState = {
 let lastAttemptAtMs: number | null = null;
 let lastAttemptFailed = false;
 let lastSuccessAtMs: number | null = null;
+let lastReconcileAtMs: number | null = null;
 let schedulerStarted = false;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let startupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -63,28 +67,26 @@ export function getInboxPollState(): InboxPollState {
 }
 
 /**
- * Pull unreplied comments from the newest posts, mark comments that already
- * have a shop reply in the media payload, then re-check open drafts via
- * GET /{comment-id}/replies (covers answers posted from the Instagram UI).
+ * Pull unreplied comments from the newest posts and mark shop-answered ones from
+ * the media payload. Open-draft reconcile via GET /{comment-id}/replies runs on
+ * every manual poll, but only every ~30 minutes on the schedule (ingest stays ~7m).
  */
-export async function runInboxPoll(): Promise<InboxPollResult> {
+export async function runInboxPoll(trigger: "manual" | "schedule" = "manual"): Promise<InboxPollResult> {
   if (activeRun) return activeRun;
-  activeRun = executeInboxPoll().finally(() => {
+  activeRun = executeInboxPoll(trigger).finally(() => {
     activeRun = null;
   });
   return activeRun;
 }
 
-async function executeInboxPoll(): Promise<InboxPollResult> {
+async function executeInboxPoll(trigger: "manual" | "schedule"): Promise<InboxPollResult> {
   const secrets = getSecrets();
   if (!secrets.accessToken || !secrets.igUserId) {
     throw new Error("Сначала проверьте подключение: нужен токен и id аккаунта Instagram.");
   }
 
-  const openIds = new Set(listOpenComments(2000).map((comment) => comment.id));
   const { unreplied, answered, mediaScanned } = await collectCommentsFromMedia({
     mediaLimit: RECENT_MEDIA_LIMIT,
-    verifyReplyIds: openIds,
   });
 
   let marked = 0;
@@ -126,9 +128,23 @@ async function executeInboxPoll(): Promise<InboxPollResult> {
     if (saved && !before) ingested += 1;
   }
 
-  // Covers open drafts whose posts fell outside the last-50 media window.
-  const reconciled = await reconcileOpenShopReplies({ skipIds: answeredIds, limit: 2000 });
-  marked += reconciled.marked;
+  const reconcileIntervalMs = readInboxPollIntervalMs(
+    process.env.INBOX_RECONCILE_INTERVAL_MS,
+    DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+  );
+  const reconcileRan = shouldReconcileOpenReplies({
+    now: Date.now(),
+    reconcileIntervalMs,
+    lastReconcileAtMs,
+    force: trigger === "manual",
+  });
+  let reconciledMarked = 0;
+  if (reconcileRan) {
+    const reconciled = await reconcileOpenShopReplies({ skipIds: answeredIds });
+    reconciledMarked = reconciled.marked;
+    marked += reconciled.marked;
+    lastReconcileAtMs = Date.now();
+  }
   deleteOrphanPosts();
 
   return {
@@ -137,20 +153,19 @@ async function executeInboxPoll(): Promise<InboxPollResult> {
     unreplied: unreplied.length,
     ingested,
     marked,
-    reconciled: reconciled.marked,
+    reconciled: reconciledMarked,
+    reconcileRan,
     mediaScanned,
     mediaLimit: RECENT_MEDIA_LIMIT,
-    message: (() => {
-      const extras: string[] = [];
-      if (reconciled.marked) extras.push(`через /replies: ${reconciled.marked}`);
-      if (reconciled.errors) extras.push(`ошибок сверки: ${reconciled.errors}`);
-      return (
-        `Просмотрели ${mediaScanned} из ${RECENT_MEDIA_LIMIT} постов: неотвеченных ${unreplied.length} (новых ${ingested}). ` +
-        `С ответом магазина пометили «Ответили»: ${marked}` +
-        (extras.length ? ` (${extras.join(", ")})` : "") +
-        "."
-      );
-    })(),
+    message:
+      `Просмотрели ${mediaScanned} из ${RECENT_MEDIA_LIMIT} постов: неотвеченных ${unreplied.length} (новых ${ingested}). ` +
+      `С ответом магазина пометили «Ответили»: ${marked}` +
+      (reconcileRan
+        ? reconciledMarked
+          ? ` (из них через /replies: ${reconciledMarked})`
+          : " (сверка /replies выполнена)"
+        : " (сверку /replies в этот раз пропустили)") +
+      ".",
   };
 }
 
@@ -162,7 +177,7 @@ export function startInboxPoll(trigger: "manual" | "schedule" = "manual"): Inbox
   state.trigger = trigger;
   lastAttemptAtMs = Date.now();
   lastAttemptFailed = false;
-  void runInboxPoll()
+  void runInboxPoll(trigger)
     .then((result) => {
       state.lastResult = result;
       state.running = false;

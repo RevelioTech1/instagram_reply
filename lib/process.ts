@@ -14,6 +14,7 @@ import {
 import { fetchMedia, fetchShopReplyForComment, publishPrivateReply, publishPublicReply } from "./instagram.ts";
 import { planComment } from "./plan.ts";
 import { buildDmClosedReply } from "./reply.ts";
+import { waitForSendSlot } from "./send-throttle.ts";
 import { isDmUnavailableError } from "./templates.ts";
 import type { CommentDTO } from "./dto.ts";
 
@@ -170,9 +171,9 @@ export async function reconcileOpenShopReplies(options: {
 }
 
 /**
- * Send Direct first (full answer with price + clickable link). Then post a short
- * public comment without price. If Direct is closed/unreachable, post the
- * dm-closed template under the comment instead.
+ * Send Direct first (full answer with price + clickable link). If Direct lands,
+ * skip the public comment to save Graph quota. Only post under the comment when
+ * Direct is closed/unreachable (dm-closed template) or Direct is disabled.
  */
 export async function deliverComment(id: string): Promise<CommentDTO | null> {
   const comment = getComment(id);
@@ -202,9 +203,12 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
     });
   }
 
+  await waitForSendSlot();
+
   const errors: string[] = [];
   let publicId: string | null = null;
   let sent = false;
+  let dmSent = false;
   let publicText = comment.replyPublic;
   let dmClosed = false;
 
@@ -212,6 +216,7 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
     try {
       await publishPrivateReply(comment.id, comment.replyPrivate);
       sent = true;
+      dmSent = true;
     } catch (error) {
       if (isDmUnavailableError(error)) {
         dmClosed = true;
@@ -222,7 +227,9 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
     }
   }
 
-  if (policy.publicReply) {
+  // One Graph write is enough when Direct already reached the person.
+  const needPublic = policy.publicReply && !dmSent;
+  if (needPublic) {
     const text = (dmClosed ? publicText : comment.replyPublic).trim();
     if (text) {
       try {
@@ -251,7 +258,11 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
         : null,
     igReplyId: publicId,
     replyPublic: dmClosed ? publicText : undefined,
-    reason: dmClosed && ok ? "Директ закрыт: опубликовали запасной комментарий без цены." : undefined,
+    reason: dmClosed && ok
+      ? "Директ закрыт: опубликовали запасной комментарий без цены."
+      : dmSent && ok && policy.publicReply
+        ? "Директ доставлен — публичный комментарий не отправляли, чтобы не жечь лимит."
+        : undefined,
   });
 }
 

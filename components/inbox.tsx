@@ -346,7 +346,8 @@ function CommentDetail({
           <>
             <p className="mt-4 text-xs tracking-[0.14em] text-[#8c6a32] uppercase">Директ (цена и кликабельная ссылка)</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Сначала уходит директ. Если он закрыт, под постом публикуется запасной текст про закрытый директ.
+              Сначала уходит директ. Если дошёл — публичный комментарий не шлём. Если директ закрыт —
+              под постом уходит запасной текст.
             </p>
             <Textarea className="mt-2 min-h-32 bg-white" value={replyPrivate} onChange={(event) => editPrivate(event.target.value)} />
           </>

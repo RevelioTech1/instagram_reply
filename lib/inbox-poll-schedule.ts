@@ -1,5 +1,10 @@
-/** Default: pull new comments and reconcile shop replies every 7 minutes. */
+/** Default: pull new comments every 7 minutes. */
 export const DEFAULT_INBOX_POLL_INTERVAL_MS = 7 * 60 * 1000;
+/**
+ * Reconcile open drafts via GET /{comment-id}/replies less often than ingest —
+ * those calls are the bulk of Graph read traffic.
+ */
+export const DEFAULT_INBOX_RECONCILE_INTERVAL_MS = 30 * 60 * 1000;
 /** How often the in-process timer wakes up to check staleness. */
 export const DEFAULT_INBOX_POLL_TICK_MS = 60 * 1000;
 /** After a failed poll, wait before retrying so we do not hammer Graph. */
@@ -46,4 +51,16 @@ export function shouldRunScheduledInboxPoll(input: {
   }
   if (input.lastSuccessAtMs === null) return true;
   return input.now - input.lastSuccessAtMs >= input.intervalMs;
+}
+
+/** Whether this poll pass should also hit GET /{comment-id}/replies for open drafts. */
+export function shouldReconcileOpenReplies(input: {
+  now: number;
+  reconcileIntervalMs: number;
+  lastReconcileAtMs: number | null;
+  force: boolean;
+}): boolean {
+  if (input.force) return true;
+  if (input.lastReconcileAtMs === null) return true;
+  return input.now - input.lastReconcileAtMs >= input.reconcileIntervalMs;
 }

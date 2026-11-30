@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_INBOX_POLL_INTERVAL_MS,
+  DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
   inboxPollEnabled,
   readInboxPollIntervalMs,
   readInboxTickMs,
+  shouldReconcileOpenReplies,
   shouldRunScheduledInboxPoll,
 } from "./inbox-poll-schedule.ts";
 
@@ -61,6 +63,46 @@ test("shouldRunScheduledInboxPoll respects interval and retry after failure", ()
       lastAttemptFailed: true,
       lastAttemptAtMs: 1_000_000 - 300_000,
       lastSuccessAtMs: null,
+    }),
+    true,
+  );
+});
+
+test("shouldReconcileOpenReplies is forced on manual and spaced on schedule", () => {
+  const now = 2_000_000;
+  assert.equal(
+    shouldReconcileOpenReplies({
+      now,
+      reconcileIntervalMs: DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+      lastReconcileAtMs: now - 60_000,
+      force: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldReconcileOpenReplies({
+      now,
+      reconcileIntervalMs: DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+      lastReconcileAtMs: null,
+      force: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldReconcileOpenReplies({
+      now,
+      reconcileIntervalMs: DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+      lastReconcileAtMs: now - 60_000,
+      force: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldReconcileOpenReplies({
+      now,
+      reconcileIntervalMs: DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+      lastReconcileAtMs: now - DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
+      force: false,
     }),
     true,
   );

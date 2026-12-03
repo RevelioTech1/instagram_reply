@@ -26,7 +26,7 @@ export function matchComment(options: {
   const text = `${options.caption}\n${options.comment}`;
 
   if (commentCodes.length > 0) {
-    const narrowed = narrow(commentCodes, text, hint);
+    const narrowed = narrow(commentCodes, text, hint, options.comment);
     return finish(narrowed, hint, "Артикул указан в комментарии.", null, 0.99);
   }
 
@@ -38,7 +38,7 @@ export function matchComment(options: {
   if (captionCodes.length > 0) {
     const filtered = hint ? captionCodes.filter((product) => product.categorySlug === hint) : captionCodes;
     if (filtered.length > 0) {
-      const narrowed = narrow(filtered, text, hint);
+      const narrowed = narrow(filtered, text, hint, options.comment);
       const context = narrowed.products[0] ?? null;
       return finish(
         narrowed,
@@ -123,23 +123,40 @@ function conflicts(products: PreparedProduct[], hint: string | null): boolean {
   return products.every((product) => product.categorySlug !== hint);
 }
 
+/**
+ * `text` only picks between cards sharing one article; different articles are
+ * dropped only when `focus` (the comment) names one of them.
+ */
 function narrow(
   products: PreparedProduct[],
   text: string,
   hint: string | null,
+  focus = text,
 ): { products: PreparedProduct[]; listed: boolean } {
   const pool = hint ? products.filter((product) => product.categorySlug === hint) : products;
   const source = pool.length > 0 ? pool : products;
   if (source.length <= 1) return { products: source, listed: false };
-  const ranked = source
+  const byCode = new Map<string, PreparedProduct[]>();
+  for (const product of source) {
+    const group = byCode.get(product.translitKey);
+    if (group) group.push(product);
+    else byCode.set(product.translitKey, [product]);
+  }
+  const perCode = [...byCode.values()].flatMap((group) => pickByName(group, text));
+  if (perCode.length <= 1) return { products: perCode, listed: false };
+  const focused = pickByName(perCode, focus);
+  return { products: focused.slice(0, 4), listed: focused.length > 1 };
+}
+
+function pickByName(products: PreparedProduct[], text: string): PreparedProduct[] {
+  if (products.length <= 1) return products;
+  const ranked = products
     .map((product) => ({ product, score: nameScore(product, text) }))
     .sort((a, b) => b.score - a.score || a.product.code.localeCompare(b.product.code, "ru"));
   const best = ranked[0]?.score ?? 0;
   const second = ranked[1]?.score ?? 0;
-  if (best >= 4 && best >= second + 2) return { products: [ranked[0].product], listed: false };
-  const rankedProducts = ranked.map((item) => item.product);
-  const rest = source.filter((product) => !rankedProducts.includes(product));
-  return { products: [...rankedProducts, ...rest].slice(0, 4), listed: true };
+  if (best >= 4 && best >= second + 2) return [ranked[0].product];
+  return ranked.map((item) => item.product);
 }
 
 function finish(

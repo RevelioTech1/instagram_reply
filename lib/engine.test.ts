@@ -119,10 +119,46 @@ const morePrayer = [342, 528, 632].map((code): RawProduct => ({
   categorySlug: "koltsa",
 }));
 
+const kyrie: RawProduct = {
+  url: "https://iordani.com/catalog/koltsa/koltsa_zoloto/koltso_e_ko_371_kirie_eleyson/",
+  skuRaw: "Е-КО-371  Кирие элейсон",
+  title: "Кольцо Е-КО-371 Кирие элейсон",
+  price: 8100,
+  image: null,
+  description: "",
+  availability: "in_stock",
+  props: { Металл: "Серебро 925", Коллекция: "Ихтис" },
+  category: "Кольца",
+  categorySlug: "koltsa",
+};
+
+const psalm = (prefix: string, price: number): RawProduct => ({
+  url: `https://iordani.com/catalog/koltsa/koltso_${prefix}_ko_376_psalom_90/`,
+  skuRaw: `${prefix === "e" ? "Е" : "С"}-КО-376 Псалом 90`,
+  title: `Кольцо ${prefix === "e" ? "Е" : "С"}-КО-376 Псалом 90`,
+  price,
+  image: null,
+  description: "",
+  availability: "in_stock",
+  props: { Металл: "Серебро 925", Коллекция: "Псалмы" },
+  category: "Кольца",
+  categorySlug: "koltsa",
+});
+
 const catalog = buildIndex(
-  [ring, anotherPrayer, earrings, george, seraph, driver, matrona, ...morePrayer].map((item) =>
-    prepareProduct(item),
-  ),
+  [
+    ring,
+    anotherPrayer,
+    earrings,
+    george,
+    seraph,
+    driver,
+    matrona,
+    ...morePrayer,
+    kyrie,
+    psalm("e", 6300),
+    psalm("s", 7300),
+  ].map((item) => prepareProduct(item)),
 );
 
 const auto = { ...DEFAULT_POLICY, autoReply: true };
@@ -239,6 +275,24 @@ test("shared article is narrowed by the saint in the caption", () => {
   assert.match(result.products[0].name, /Георгий/);
   assert.match(result.replyPrivate, /5\s400 ₽/);
   assert.doesNotMatch(result.replyPublic, /₽/);
+});
+
+test("every article listed in the caption gets into the reply", () => {
+  const caption = "КОЛЬЦО Е-КО-376 ПСАЛОМ 90\nКОЛЬЦО Е-КО-371 КИРИЕ ЭЛЕЙСОН";
+  const result = plan("Цена?", caption);
+  assert.deepEqual(result.products.map((product) => product.code).sort(), ["Е-КО-371", "Е-КО-376"]);
+  assert.match(result.replyPublic, /Е-КО-376/);
+  assert.match(result.replyPublic, /Е-КО-371/);
+  assert.match(result.replyPrivate, /6\s300 ₽/);
+  assert.match(result.replyPrivate, /8\s100 ₽/);
+  assert.doesNotMatch(result.replyPrivate, /7\s300 ₽/);
+});
+
+test("a comment naming one of several caption pieces narrows to it", () => {
+  const caption = "КОЛЬЦО Е-КО-376 ПСАЛОМ 90\nКОЛЬЦО Е-КО-371 КИРИЕ ЭЛЕЙСОН";
+  const result = plan("Сколько стоит кирие элейсон?", caption);
+  assert.equal(result.products.length, 1);
+  assert.equal(result.products[0].code, "Е-КО-371");
 });
 
 test("a bare shared name does not invent one price", () => {

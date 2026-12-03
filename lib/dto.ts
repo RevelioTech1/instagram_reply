@@ -48,6 +48,8 @@ export type CommentDTO = {
   delivery: "none" | "local" | "instagram";
   igReplyId: string | null;
   repliedAt: string | null;
+  /** When status became «Ошибка» — used to delay Instagram re-checks. */
+  failedAt: string | null;
   post: PostDTO;
 };
 

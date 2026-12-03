@@ -102,6 +102,14 @@ function migrate(database: SqliteHandle): void {
     create index if not exists comments_status on comments(status);
     create index if not exists comments_created on comments(created_at);
   `);
+  ensureColumn(database, "comments", "failed_at", "text");
+  database.exec("create index if not exists comments_failed_at on comments(failed_at)");
+}
+
+function ensureColumn(database: SqliteHandle, table: string, column: string, type: string): void {
+  const cols = database.prepare(`pragma table_info(${table})`).all() as Array<{ name?: string }>;
+  if (cols.some((col) => String(col.name) === column)) return;
+  database.exec(`alter table ${table} add column ${column} ${type}`);
 }
 
 function setting(database: SqliteHandle, key: string): string | null {
@@ -178,11 +186,19 @@ function repairFalseReplied(database: SqliteHandle): void {
   database
     .prepare(
       `update comments
-       set status = 'failed', delivery = 'none'
+       set status = 'failed', delivery = 'none', failed_at = coalesce(failed_at, replied_at, created_at)
        where status = 'replied'
          and reply_error is not null
          and trim(reply_error) != ''
          and reply_error not like 'Директ недоступен%'`,
+    )
+    .run();
+  // Older failed rows may predate the failed_at column.
+  database
+    .prepare(
+      `update comments
+       set failed_at = coalesce(failed_at, created_at)
+       where status = 'failed' and (failed_at is null or trim(failed_at) = '')`,
     )
     .run();
 }
@@ -414,16 +430,59 @@ export function listComments(status?: string | null): CommentDTO[] {
   return rows.map(commentFromRow);
 }
 
-/** Open inbox rows that may still need a shop-reply check on Instagram. Oldest first — stuck drafts first. */
+/** Open drafts/reviews awaiting a shop-reply check. Failed rows are handled separately after they age. */
 export function listOpenComments(limit = 2000): CommentDTO[] {
   const rows = db()
     .prepare(
       `select * from comments
-       where status in ('draft', 'needs_review', 'failed')
+       where status in ('draft', 'needs_review')
        order by created_at asc
        limit ?`,
     )
     .all(Math.max(1, limit)) as SqlRow[];
+  return rows.map(commentFromRow);
+}
+
+/** Oldest ready drafts for the slow auto-reply drip (real Instagram ids only). */
+export function listAutoSendQueue(limit = 1): CommentDTO[] {
+  const rows = db()
+    .prepare(
+      `select * from comments
+       where status = 'draft'
+         and (trim(reply_public) != '' or trim(reply_private) != '')
+       order by created_at asc
+       limit ?`,
+    )
+    .all(Math.max(1, Math.min(limit * 5, 200))) as SqlRow[];
+  return rows
+    .map(commentFromRow)
+    .filter((comment) => /^\d+$/.test(comment.id))
+    .slice(0, Math.max(1, limit));
+}
+
+export function countAutoSendQueue(): number {
+  const rows = db()
+    .prepare(
+      `select id from comments
+       where status = 'draft'
+         and (trim(reply_public) != '' or trim(reply_private) != '')`,
+    )
+    .all() as SqlRow[];
+  return rows.reduce((n, row) => n + (/^\d+$/.test(String(row.id)) ? 1 : 0), 0);
+}
+
+/** Failed deliveries older than minAgeMs — candidates to clear if answered outside the panel. */
+export function listStaleFailedComments(minAgeMs: number, limit = 500): CommentDTO[] {
+  const cutoff = new Date(Date.now() - Math.max(0, minAgeMs)).toISOString();
+  const rows = db()
+    .prepare(
+      `select * from comments
+       where status = 'failed'
+         and coalesce(nullif(trim(failed_at), ''), created_at) <= ?
+       order by coalesce(nullif(trim(failed_at), ''), created_at) asc
+       limit ?`,
+    )
+    .all(cutoff, Math.max(1, limit)) as SqlRow[];
   return rows.map(commentFromRow);
 }
 
@@ -466,6 +525,7 @@ function commentFromRow(row: SqlRow): CommentDTO {
     delivery: String(row.delivery ?? "none") as CommentDTO["delivery"],
     igReplyId: row.ig_reply_id == null ? null : String(row.ig_reply_id),
     repliedAt: row.replied_at == null ? null : String(row.replied_at),
+    failedAt: row.failed_at == null || String(row.failed_at).trim() === "" ? null : String(row.failed_at),
     post: post ?? {
       mediaId: String(row.media_id),
       caption: "",
@@ -635,17 +695,19 @@ export function markDelivery(
 ): CommentDTO | null {
   const current = getComment(id);
   if (!current) return null;
+  const now = new Date().toISOString();
   db()
     .prepare(
       `update comments set status = ?, delivery = ?, reply_error = ?, ig_reply_id = ?, replied_at = ?,
-        reply_public = ?, reason = coalesce(?, reason) where id = ?`,
+        failed_at = ?, reply_public = ?, reason = coalesce(?, reason) where id = ?`,
     )
     .run(
       patch.status,
       patch.delivery,
       patch.replyError,
       patch.igReplyId ?? null,
-      patch.status === "replied" ? new Date().toISOString() : null,
+      patch.status === "replied" ? now : null,
+      patch.status === "failed" ? now : null,
       patch.replyPublic !== undefined ? patch.replyPublic : current.replyPublic,
       patch.reason ?? null,
       id,

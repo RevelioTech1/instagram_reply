@@ -8,6 +8,7 @@ import {
   insertPlanned,
   isOwnAccount,
   listOpenComments,
+  listStaleFailedComments,
   markDelivery,
   type StoredPlan,
 } from "./db.ts";
@@ -79,7 +80,13 @@ export async function ingestComment(
   } catch {
     return getComment(input.id);
   }
-  if (autoDeliver && plan.status === "send") return deliverComment(input.id);
+  // Real Instagram replies drip through the auto-send queue (hours-scale spacing).
+  // Simulator/demo still mark locally right away — they never hit Graph.
+  if (autoDeliver && plan.status === "send") {
+    const localOnly =
+      input.source === "demo" || input.source === "simulator" || !/^\d+$/.test(input.id);
+    if (localOnly) return deliverComment(input.id);
+  }
   return getComment(input.id);
 }
 
@@ -116,6 +123,31 @@ export async function syncShopAnsweredComment(input: IncomingComment & {
   };
 }
 
+async function markOpenIfShopReplied(
+  local: CommentDTO,
+): Promise<"marked" | "unchanged" | "error"> {
+  try {
+    const shop = await fetchShopReplyForComment(local.id);
+    if (!shop) return "unchanged";
+    const result = await syncShopAnsweredComment({
+      id: local.id,
+      mediaId: local.mediaId,
+      username: local.username,
+      text: local.text,
+      createdAt: local.createdAt,
+      source: "poll",
+      caption: local.post.caption,
+      permalink: local.post.permalink,
+      mediaUrl: local.post.mediaUrl,
+      shopReplyText: shop.text,
+      shopReplyId: shop.id,
+    });
+    return result.changed ? "marked" : "unchanged";
+  } catch {
+    return "error";
+  }
+}
+
 /**
  * For open inbox drafts, hit GET /{comment-id}/replies and mark «Ответили»
  * when the shop already replied from the Instagram app/UI.
@@ -131,38 +163,44 @@ export async function reconcileOpenShopReplies(options: {
     // Demo / simulator rows are not real Graph comment ids.
     return /^\d+$/.test(local.id);
   });
-  const concurrency = Math.max(1, Math.min(options.concurrency ?? 6, 12));
+  return reconcileCommentList(open, options.concurrency ?? 6);
+}
+
+/**
+ * Clear «Ошибки» that were answered by hand in Instagram after the failure aged
+ * a couple of hours (avoids re-checking rate-limit failures immediately).
+ */
+export async function reconcileStaleFailedReplies(options: {
+  minAgeMs?: number;
+  limit?: number;
+  concurrency?: number;
+} = {}): Promise<{ checked: number; marked: number; errors: number }> {
+  const minAgeMs = options.minAgeMs ?? 2 * 60 * 60 * 1000;
+  const failed = listStaleFailedComments(minAgeMs, options.limit ?? 500).filter((local) =>
+    /^\d+$/.test(local.id),
+  );
+  return reconcileCommentList(failed, options.concurrency ?? 4);
+}
+
+async function reconcileCommentList(
+  rows: CommentDTO[],
+  concurrencyRaw: number,
+): Promise<{ checked: number; marked: number; errors: number }> {
+  const concurrency = Math.max(1, Math.min(concurrencyRaw, 12));
   let checked = 0;
   let marked = 0;
   let errors = 0;
   let cursor = 0;
 
   async function worker(): Promise<void> {
-    while (cursor < open.length) {
+    while (cursor < rows.length) {
       const index = cursor;
       cursor += 1;
-      const local = open[index];
+      const local = rows[index];
       checked += 1;
-      try {
-        const shop = await fetchShopReplyForComment(local.id);
-        if (!shop) continue;
-        const result = await syncShopAnsweredComment({
-          id: local.id,
-          mediaId: local.mediaId,
-          username: local.username,
-          text: local.text,
-          createdAt: local.createdAt,
-          source: "poll",
-          caption: local.post.caption,
-          permalink: local.post.permalink,
-          mediaUrl: local.post.mediaUrl,
-          shopReplyText: shop.text,
-          shopReplyId: shop.id,
-        });
-        if (result.changed) marked += 1;
-      } catch {
-        errors += 1;
-      }
+      const outcome = await markOpenIfShopReplied(local);
+      if (outcome === "marked") marked += 1;
+      if (outcome === "error") errors += 1;
     }
   }
 

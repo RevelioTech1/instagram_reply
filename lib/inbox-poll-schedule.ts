@@ -5,6 +5,8 @@ export const DEFAULT_INBOX_POLL_INTERVAL_MS = 7 * 60 * 1000;
  * those calls are the bulk of Graph read traffic.
  */
 export const DEFAULT_INBOX_RECONCILE_INTERVAL_MS = 30 * 60 * 1000;
+/** Wait this long after a delivery failure before checking Instagram for a hand reply. */
+export const DEFAULT_FAILED_RECONCILE_AGE_MS = 2 * 60 * 60 * 1000;
 /** How often the in-process timer wakes up to check staleness. */
 export const DEFAULT_INBOX_POLL_TICK_MS = 60 * 1000;
 /** After a failed poll, wait before retrying so we do not hammer Graph. */
@@ -26,6 +28,19 @@ export function readInboxTickMs(raw: string | undefined, fallback: number): numb
   if (!raw?.trim()) return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value) || value < MIN_TICK_MS) return fallback;
+  return Math.floor(value);
+}
+
+const MIN_FAILED_AGE_MS = 30 * 60 * 1000;
+
+/** How old a failed delivery must be before we re-check Instagram for a hand reply. */
+export function readFailedReconcileAgeMs(
+  raw: string | undefined,
+  fallback = DEFAULT_FAILED_RECONCILE_AGE_MS,
+): number {
+  if (!raw?.trim()) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < MIN_FAILED_AGE_MS) return fallback;
   return Math.floor(value);
 }
 

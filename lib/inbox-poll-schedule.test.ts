@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEFAULT_FAILED_RECONCILE_AGE_MS,
   DEFAULT_INBOX_POLL_INTERVAL_MS,
   DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
   inboxPollEnabled,
+  readFailedReconcileAgeMs,
   readInboxPollIntervalMs,
   readInboxTickMs,
   shouldReconcileOpenReplies,
@@ -66,6 +68,12 @@ test("shouldRunScheduledInboxPoll respects interval and retry after failure", ()
     }),
     true,
   );
+});
+
+test("readFailedReconcileAgeMs defaults to two hours with a 30 minute floor", () => {
+  assert.equal(readFailedReconcileAgeMs(undefined), DEFAULT_FAILED_RECONCILE_AGE_MS);
+  assert.equal(readFailedReconcileAgeMs("60000"), DEFAULT_FAILED_RECONCILE_AGE_MS);
+  assert.equal(readFailedReconcileAgeMs("7200000"), 7_200_000);
 });
 
 test("shouldReconcileOpenReplies is forced on manual and spaced on schedule", () => {

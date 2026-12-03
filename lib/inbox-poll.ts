@@ -4,15 +4,22 @@ import {
   DEFAULT_INBOX_POLL_RETRY_MS,
   DEFAULT_INBOX_POLL_STARTUP_DELAY_MS,
   DEFAULT_INBOX_POLL_TICK_MS,
+  DEFAULT_FAILED_RECONCILE_AGE_MS,
   DEFAULT_INBOX_RECONCILE_INTERVAL_MS,
   inboxPollEnabled,
+  readFailedReconcileAgeMs,
   readInboxPollIntervalMs,
   readInboxTickMs,
   shouldReconcileOpenReplies,
   shouldRunScheduledInboxPoll,
 } from "./inbox-poll-schedule.ts";
 import { collectCommentsFromMedia, RECENT_MEDIA_LIMIT } from "./instagram.ts";
-import { ingestComment, reconcileOpenShopReplies, syncShopAnsweredComment } from "./process.ts";
+import {
+  ingestComment,
+  reconcileOpenShopReplies,
+  reconcileStaleFailedReplies,
+  syncShopAnsweredComment,
+} from "./process.ts";
 
 export type InboxPollResult = {
   ok: boolean;
@@ -22,6 +29,7 @@ export type InboxPollResult = {
   marked: number;
   reconciled: number;
   reconcileRan: boolean;
+  failedCleared: number;
   mediaScanned: number;
   mediaLimit: number;
   message: string;
@@ -145,6 +153,14 @@ async function executeInboxPoll(trigger: "manual" | "schedule"): Promise<InboxPo
     marked += reconciled.marked;
     lastReconcileAtMs = Date.now();
   }
+
+  // Always sweep aged «Ошибки»: if someone answered in Instagram by hand, clear them.
+  const failedMinAgeMs = readFailedReconcileAgeMs(
+    process.env.FAILED_RECONCILE_AGE_MS,
+    DEFAULT_FAILED_RECONCILE_AGE_MS,
+  );
+  const failedSweep = await reconcileStaleFailedReplies({ minAgeMs: failedMinAgeMs });
+  marked += failedSweep.marked;
   deleteOrphanPosts();
 
   return {
@@ -155,6 +171,7 @@ async function executeInboxPoll(trigger: "manual" | "schedule"): Promise<InboxPo
     marked,
     reconciled: reconciledMarked,
     reconcileRan,
+    failedCleared: failedSweep.marked,
     mediaScanned,
     mediaLimit: RECENT_MEDIA_LIMIT,
     message:
@@ -165,6 +182,7 @@ async function executeInboxPoll(trigger: "manual" | "schedule"): Promise<InboxPo
           ? ` (из них через /replies: ${reconciledMarked})`
           : " (сверка /replies выполнена)"
         : " (сверку /replies в этот раз пропустили)") +
+      (failedSweep.marked ? `; из «Ошибок» убрали ${failedSweep.marked}` : "") +
       ".",
   };
 }

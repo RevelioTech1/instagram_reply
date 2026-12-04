@@ -27,6 +27,37 @@ export const DEFAULT_PRIVATE_TEMPLATE = [
 export const DEFAULT_DM_CLOSED_TEMPLATE =
   "К сожалению, у вас закрыт директ. Артикул изделия {{sku}} вы можете посмотреть на нашем сайте {{site_link}}";
 
+/** Public reply posted under the comment once Direct has actually been delivered. */
+export const DM_SENT_PUBLIC_NOTE = "Добрый день. Ответили в директ";
+
+/**
+ * Stored on a failed row when Direct already went out but the public note did not.
+ * A later send must not deliver Direct a second time.
+ */
+export const DIRECT_ALREADY_SENT_MARK = "Директ уже отправлен, повторно не шлём";
+
+export function directAlreadyDelivered(comment: { status: string; reason?: string | null }): boolean {
+  return comment.status === "failed" && (comment.reason ?? "").includes(DIRECT_ALREADY_SENT_MARK);
+}
+
+/**
+ * Which public comment to post for this send.
+ * Direct delivered → short thread note. Direct closed → fallback template.
+ * Direct not attempted → the drafted public reply.
+ */
+export function choosePublicReply(options: {
+  publicEnabled: boolean;
+  directSent: boolean;
+  directClosed: boolean;
+  draftedPublic: string;
+  closedDirectPublic: string;
+}): string {
+  if (!options.publicEnabled) return "";
+  if (options.directSent) return DM_SENT_PUBLIC_NOTE;
+  if (options.directClosed) return options.closedDirectPublic.trim();
+  return options.draftedPublic.trim();
+}
+
 export function renderTemplate(template: string, vars: Partial<TemplateVars>): string {
   return template
     .replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_, key: string) => {

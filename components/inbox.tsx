@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CommentDTO, ProductDTO } from "@/lib/dto";
 import { formatCommentWhen, formatPrice } from "@/lib/format";
 import { INTENT_LABEL, SOURCE_LABEL, STATUS_LABEL } from "@/lib/labels";
+import { DM_SENT_PUBLIC_NOTE } from "@/lib/templates";
 
 const FILTERS = [
   { id: "", label: "Все" },
@@ -339,15 +340,15 @@ function CommentDetail({
       <div className="rounded-3xl border border-[#e4d8c4] bg-[#fffdf8] p-5">
         <p className="text-xs tracking-[0.14em] text-[#8c6a32] uppercase">Комментарий (без цены)</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Публично только артикул и ссылка на сайт. Цену в комментарий не пишем.
+          Этот текст уходит, только если директ не отправляем. Цену в комментарий не пишем.
         </p>
         <Textarea className="mt-3 min-h-32 bg-white" value={replyPublic} onChange={(event) => editPublic(event.target.value)} />
         {comment.primaryIntent === "none" ? null : (
           <>
             <p className="mt-4 text-xs tracking-[0.14em] text-[#8c6a32] uppercase">Директ (цена и кликабельная ссылка)</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Сначала уходит директ. Если дошёл — публичный комментарий не шлём. Если директ закрыт —
-              под постом уходит запасной текст.
+              Сначала уходит директ. Если дошёл — в ветке под этим комментарием пишем «{DM_SENT_PUBLIC_NOTE}».
+              Если директ закрыт — запасной текст без цены.
             </p>
             <Textarea className="mt-2 min-h-32 bg-white" value={replyPrivate} onChange={(event) => editPrivate(event.target.value)} />
           </>

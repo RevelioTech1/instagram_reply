@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import type { SettingsDTO } from "@/lib/dto";
 import { parsePriceSymbols } from "@/lib/intent";
+import { DM_SENT_PUBLIC_NOTE } from "@/lib/templates";
 
 function rulesSnapshot(
   settings: SettingsDTO,
@@ -301,13 +302,13 @@ export function SettingsView() {
           />
           <Toggle
             label="Ответ в комментарии"
-            hint="Короткий текст без цены: артикул и ссылка на сайт / шапка профиля."
+            hint={`Когда директ дошёл, под комментарием пишем «${DM_SENT_PUBLIC_NOTE}». Если директ выключен — шаблон с артикулом и ссылкой. Если директ закрыт — запасной текст.`}
             checked={settings.publicReply}
             onChange={(publicReply) => setSettings({ ...settings, publicReply })}
           />
           <Toggle
             label="Полный ответ в директ"
-            hint="Сначала уходит директ с ценой и ссылкой. Если он дошёл — публичный комментарий не шлём. Если директ закрыт — запасной комментарий."
+            hint={`Сначала уходит директ с ценой и ссылкой. Если он дошёл и комментарии включены — под постом «${DM_SENT_PUBLIC_NOTE}». Если директ закрыт — запасной комментарий.`}
             checked={settings.privateReply}
             onChange={(privateReply) => setSettings({ ...settings, privateReply })}
           />
@@ -396,7 +397,7 @@ export function SettingsView() {
             {"{{timetable}}"}, {"{{phone_number}}"}.
           </p>
           <label className="block text-sm">
-            Шаблон комментария (без цены)
+            Шаблон комментария (без цены, если директ не отправляем)
             <Textarea
               className="mt-1 min-h-24 bg-white"
               value={settings.publicTemplate}

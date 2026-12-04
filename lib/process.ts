@@ -16,7 +16,13 @@ import { fetchMedia, fetchShopReplyForComment, publishPrivateReply, publishPubli
 import { planComment } from "./plan.ts";
 import { buildDmClosedReply } from "./reply.ts";
 import { waitForSendSlot } from "./send-throttle.ts";
-import { isDmUnavailableError } from "./templates.ts";
+import {
+  choosePublicReply,
+  DIRECT_ALREADY_SENT_MARK,
+  directAlreadyDelivered,
+  DM_SENT_PUBLIC_NOTE,
+  isDmUnavailableError,
+} from "./templates.ts";
 import type { CommentDTO } from "./dto.ts";
 
 export type IncomingComment = {
@@ -209,9 +215,11 @@ async function reconcileCommentList(
 }
 
 /**
- * Send Direct first (full answer with price + clickable link). If Direct lands,
- * skip the public comment to save Graph quota. Only post under the comment when
- * Direct is closed/unreachable (dm-closed template) or Direct is disabled.
+ * Send Direct first (full answer with price + clickable link). When it lands
+ * and public replies are on, also reply under the comment so the thread shows
+ * the question was handled. If Direct is closed, post the fallback template
+ * instead of that note. A later retry does not send Direct again when it
+ * already succeeded and only the public reply failed.
  */
 export async function deliverComment(id: string): Promise<CommentDTO | null> {
   const comment = getComment(id);
@@ -241,41 +249,50 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
     });
   }
 
-  await waitForSendSlot();
-
   const errors: string[] = [];
   let publicId: string | null = null;
   let sent = false;
-  let dmSent = false;
-  let publicText = comment.replyPublic;
-  let dmClosed = false;
+  const directAlreadySent = directAlreadyDelivered(comment);
+  let directSent = directAlreadySent;
+  let directClosed = false;
 
-  if (policy.privateReply && comment.replyPrivate.trim()) {
+  if (directAlreadySent) {
+    sent = true;
+  } else if (policy.privateReply && comment.replyPrivate.trim()) {
+    await waitForSendSlot();
     try {
       await publishPrivateReply(comment.id, comment.replyPrivate);
       sent = true;
-      dmSent = true;
+      directSent = true;
     } catch (error) {
       if (isDmUnavailableError(error)) {
-        dmClosed = true;
-        publicText = buildDmClosedReply({ products: comment.products, policy });
+        directClosed = true;
       } else {
         errors.push(`директ: ${readable(error)}`);
       }
     }
   }
 
-  // One Graph write is enough when Direct already reached the person.
-  const needPublic = policy.publicReply && !dmSent;
-  if (needPublic) {
-    const text = (dmClosed ? publicText : comment.replyPublic).trim();
-    if (text) {
-      try {
-        publicId = await publishPublicReply(comment.id, text);
-        sent = true;
-      } catch (error) {
-        errors.push(`комментарий: ${readable(error)}`);
-      }
+  const closedDirectPublic = directClosed
+    ? buildDmClosedReply({ products: comment.products, policy })
+    : "";
+  const publicText = choosePublicReply({
+    publicEnabled: policy.publicReply,
+    directSent,
+    directClosed,
+    draftedPublic: comment.replyPublic,
+    closedDirectPublic,
+  });
+
+  let publicPosted = false;
+  if (publicText) {
+    await waitForSendSlot();
+    try {
+      publicId = await publishPublicReply(comment.id, publicText);
+      sent = true;
+      publicPosted = true;
+    } catch (error) {
+      errors.push(`комментарий: ${readable(error)}`);
     }
   }
 
@@ -286,21 +303,26 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
   // Any Graph delivery failure must land in «Ошибка», even if another channel
   // (e.g. Direct) already went through — otherwise the inbox shows «Ответили».
   const ok = sent && errors.length === 0;
+  const publicFailedAfterDirect = directSent && !publicPosted && errors.some((item) => item.startsWith("комментарий"));
   return markDelivery(id, {
     status: ok ? "replied" : "failed",
     delivery: ok ? "instagram" : "none",
     replyError: errors.length
       ? errors.join("; ")
-      : dmClosed
+      : directClosed
         ? "Директ недоступен — в комментарий ушёл текст про закрытый директ."
         : null,
     igReplyId: publicId,
-    replyPublic: dmClosed ? publicText : undefined,
-    reason: dmClosed && ok
-      ? "Директ закрыт: опубликовали запасной комментарий без цены."
-      : dmSent && ok && policy.publicReply
-        ? "Директ доставлен — публичный комментарий не отправляли, чтобы не жечь лимит."
-        : undefined,
+    replyPublic: publicPosted ? publicText : undefined,
+    reason: publicFailedAfterDirect
+      ? `${DIRECT_ALREADY_SENT_MARK}. Не удалось опубликовать комментарий.`
+      : directClosed && ok
+        ? "Директ закрыт: опубликовали запасной комментарий без цены."
+        : directSent && ok && publicPosted
+          ? `Директ доставлен. Под комментарием написали: «${DM_SENT_PUBLIC_NOTE}».`
+          : directSent && ok && !policy.publicReply
+            ? "Директ доставлен. Публичный комментарий выключен в настройках."
+            : undefined,
   });
 }
 

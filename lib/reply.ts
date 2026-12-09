@@ -157,15 +157,18 @@ function many(
   const skus = options.products.map((product) => product.code).join(", ");
   const first = productTemplateVars(options.products[0], shop);
   const publicVars = { ...first, sku: skus };
+  const { productTemplate, sharedTemplate } = splitShopLines(privateTemplate);
   const privateLines = [
     "Здравствуйте! В этой публикации несколько изделий:",
     ...options.products.flatMap((product, index) => {
       const vars = productTemplateVars(product, shop, { forDirect: true });
-      const block = renderTemplate(privateTemplate, vars);
+      const block = renderTemplate(productTemplate, vars);
       return [`${index + 1}.`, block];
     }),
-    "Напишите артикул, если нужно разобрать одно из них.",
   ];
+  const shared = renderFilledLines(sharedTemplate, productTemplateVars(options.products[0], shop, { forDirect: true }));
+  if (shared) privateLines.push(shared);
+  privateLines.push("Напишите артикул, если нужно разобрать одно из них.");
   if (options.flags.shipping) {
     privateLines.push("Доставка СДЭК по России, срок считается при оформлении.");
   }
@@ -229,6 +232,33 @@ function missing(
     privateReply,
     dmClosedReply: renderTemplate(dmClosedTemplate, { ...vars, sku: vars.sku || "—" }),
   };
+}
+
+const SHOP_TEMPLATE_KEYS = new Set(["phone_number", "timetable", "address", "site_link"]);
+
+/** Lines that only name the workshop (phone, hours, address) are printed once, not under every piece. */
+function splitShopLines(template: string): { productTemplate: string; sharedTemplate: string } {
+  const product: string[] = [];
+  const shared: string[] = [];
+  for (const line of template.split("\n")) {
+    const keys = [...line.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].map((match) => match[1].toLowerCase());
+    if (keys.length > 0 && keys.every((key) => SHOP_TEMPLATE_KEYS.has(key))) shared.push(line);
+    else product.push(line);
+  }
+  return { productTemplate: product.join("\n"), sharedTemplate: shared.join("\n") };
+}
+
+function renderFilledLines(template: string, vars: Parameters<typeof renderTemplate>[1]): string {
+  return template
+    .split("\n")
+    .flatMap((line) => {
+      const keys = [...line.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].map((match) => match[1].toLowerCase());
+      if (keys.length > 0 && keys.every((key) => !String(vars[key as keyof typeof vars] ?? "").trim())) return [];
+      const rendered = renderTemplate(line, vars);
+      return rendered ? [rendered] : [];
+    })
+    .join("\n")
+    .trim();
 }
 
 function extraPrivateFacts(product: PreparedProduct, flags: IntentFlags): string[] {

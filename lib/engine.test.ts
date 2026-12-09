@@ -286,6 +286,28 @@ test("every article listed in the caption gets into the reply", () => {
   assert.match(result.replyPrivate, /6\s300 ₽/);
   assert.match(result.replyPrivate, /8\s100 ₽/);
   assert.doesNotMatch(result.replyPrivate, /7\s300 ₽/);
+  assert.equal(result.replyPrivate.match(/8 800 222-32-13/g)?.length ?? 0, 1);
+  assert.equal(result.replyPrivate.match(/пн–пт, 9:00–18:00/g)?.length ?? 0, 1);
+});
+
+test("a multi-piece Direct lists phone and hours once, after the cards", () => {
+  const caption = "КОЛЬЦО Е-КО-376 ПСАЛОМ 90\nКОЛЬЦО Е-КО-371 КИРИЕ ЭЛЕЙСОН";
+  const policy = {
+    ...DEFAULT_POLICY,
+    privateTemplate: [
+      "Здравствуйте! Артикул {{sku}}, цена {{sku_price}}.",
+      "Карточка: {{sku_link}}",
+      "Телефон: {{phone_number}}",
+      "Режим работы: {{timetable}}",
+    ].join("\n"),
+  };
+  const result = plan("Цена?", caption, policy);
+  const text = result.replyPrivate;
+  assert.equal(text.match(/8 800 222-32-13/g)?.length ?? 0, 1);
+  assert.equal(text.match(/Режим работы:/g)?.length ?? 0, 1);
+  const phoneAt = text.indexOf("Телефон:");
+  const secondCard = text.indexOf("2.");
+  assert.ok(secondCard > 0 && phoneAt > secondCard);
 });
 
 test("a comment naming one of several caption pieces narrows to it", () => {

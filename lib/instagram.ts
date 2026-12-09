@@ -8,6 +8,7 @@ import {
   isTopLevelComment,
   type IgCommentNode,
 } from "./ig-replies.ts";
+import { isUnreadableCommentError, planThreadPost, type ThreadPostPlan } from "./thread-post.ts";
 import type { AuthMode } from "./types.ts";
 
 type GraphError = { error?: { message?: string; code?: number; error_subcode?: number } };
@@ -458,6 +459,60 @@ export async function publishPublicReply(commentId: string, message: string): Pr
     body: { message },
   });
   return result.id ?? null;
+}
+
+/** Top-level comment on our own post. Instagram Login accepts this when a nested reply is rejected. */
+export async function publishMediaComment(mediaId: string, message: string): Promise<string | null> {
+  await refreshInstagramTokenIfNeeded();
+  const secrets = getSecrets();
+  const result = await graph<{ id?: string }>(`${mediaId}/comments`, {
+    token: secrets.accessToken,
+    version: secrets.graphVersion || "v23.0",
+    method: "POST",
+    query: { message },
+  });
+  return result.id ?? null;
+}
+
+/**
+ * Put text in the thread under the post. Instagram Login cannot reply under a
+ * customer comment, so that mode comments on our media and mentions the person.
+ */
+export async function publishThreadComment(input: {
+  commentId: string;
+  mediaId: string;
+  username: string;
+  message: string;
+}): Promise<{ id: string | null; text: string }> {
+  await refreshInstagramTokenIfNeeded();
+  const secrets = getSecrets();
+  const plan = planThreadPost({
+    authMode: secrets.authMode,
+    commentId: input.commentId,
+    mediaId: input.mediaId,
+    username: input.username,
+    message: input.message,
+  });
+  try {
+    return { id: await sendThreadPlan(plan), text: plan.message };
+  } catch (error) {
+    if (plan.via !== "comment-reply" || !isUnreadableCommentError(error)) throw error;
+    const fallback = planThreadPost({
+      authMode: secrets.authMode,
+      commentId: input.commentId,
+      mediaId: input.mediaId,
+      username: input.username,
+      message: input.message,
+      nestedBlocked: true,
+    });
+    if (fallback.via === "comment-reply") throw error;
+    return { id: await sendThreadPlan(fallback), text: fallback.message };
+  }
+}
+
+async function sendThreadPlan(plan: ThreadPostPlan): Promise<string | null> {
+  if (plan.via === "media-comment") return publishMediaComment(plan.targetId, plan.message);
+  return publishPublicReply(plan.targetId, plan.message);
 }
 
 export async function publishPrivateReply(commentId: string, message: string): Promise<void> {

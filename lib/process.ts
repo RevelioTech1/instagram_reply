@@ -12,7 +12,7 @@ import {
   markDelivery,
   type StoredPlan,
 } from "./db.ts";
-import { fetchMedia, fetchShopReplyForComment, publishPrivateReply, publishPublicReply } from "./instagram.ts";
+import { fetchMedia, fetchShopReplyForComment, publishPrivateReply, publishThreadComment } from "./instagram.ts";
 import { planComment } from "./plan.ts";
 import { buildDmClosedReply } from "./reply.ts";
 import { waitForSendSlot } from "./send-throttle.ts";
@@ -20,7 +20,6 @@ import {
   choosePublicReply,
   DIRECT_ALREADY_SENT_MARK,
   directAlreadyDelivered,
-  DM_SENT_PUBLIC_NOTE,
   isDmUnavailableError,
 } from "./templates.ts";
 import type { CommentDTO } from "./dto.ts";
@@ -285,10 +284,18 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
   });
 
   let publicPosted = false;
+  let publicPostedText = "";
   if (publicText) {
     await waitForSendSlot();
     try {
-      publicId = await publishPublicReply(comment.id, publicText);
+      const posted = await publishThreadComment({
+        commentId: comment.id,
+        mediaId: comment.mediaId,
+        username: comment.username,
+        message: publicText,
+      });
+      publicId = posted.id;
+      publicPostedText = posted.text;
       sent = true;
       publicPosted = true;
     } catch (error) {
@@ -313,13 +320,13 @@ export async function deliverComment(id: string): Promise<CommentDTO | null> {
         ? "Директ недоступен — в комментарий ушёл текст про закрытый директ."
         : null,
     igReplyId: publicId,
-    replyPublic: publicPosted ? publicText : undefined,
+    replyPublic: publicPosted ? publicPostedText : undefined,
     reason: publicFailedAfterDirect
       ? `${DIRECT_ALREADY_SENT_MARK}. Не удалось опубликовать комментарий.`
       : directClosed && ok
         ? "Директ закрыт: опубликовали запасной комментарий без цены."
         : directSent && ok && publicPosted
-          ? `Директ доставлен. Под комментарием написали: «${DM_SENT_PUBLIC_NOTE}».`
+          ? `Директ доставлен. Под постом написали: «${publicPostedText}».`
           : directSent && ok && !policy.publicReply
             ? "Директ доставлен. Публичный комментарий выключен в настройках."
             : undefined,

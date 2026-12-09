@@ -302,7 +302,7 @@ export function SettingsView() {
           />
           <Toggle
             label="Ответ в комментарии"
-            hint={`Когда директ дошёл, под комментарием пишем «${DM_SENT_PUBLIC_NOTE}». Если директ выключен — шаблон с артикулом и ссылкой. Если директ закрыт — запасной текст.`}
+            hint={`Когда директ дошёл, под постом пишем «@логин ${DM_SENT_PUBLIC_NOTE}». Ответ прямо на чужой комментарий Instagram Login отклоняет. Если директ выключен — шаблон с артикулом и ссылкой. Если директ закрыт — запасной текст.`}
             checked={settings.publicReply}
             onChange={(publicReply) => setSettings({ ...settings, publicReply })}
           />
